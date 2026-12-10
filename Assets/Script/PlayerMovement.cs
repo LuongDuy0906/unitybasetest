@@ -1,21 +1,21 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
 public class PlayerMovement : MonoBehaviour
 {
-    [SerializeField] private float speed = 2f;
-    // Start is called before the first frame update
-    void Start()
-    {
-    }
+    [SerializeField, Min(0f)] private float speed = 4.5f;
 
-    // Update is called once per frame
-    void Update()
+    private void Update()
     {
-        if (Input.GetKeyDown(KeyCode.W))
+        Vector3 movement = Vector3.zero;
+        if (Input.GetKey(KeyCode.W)) movement += Vector3.forward;
+        if (Input.GetKey(KeyCode.S)) movement += Vector3.back;
+        if (Input.GetKey(KeyCode.A)) movement += Vector3.left;
+        if (Input.GetKey(KeyCode.D)) movement += Vector3.right;
+
+        if (movement.sqrMagnitude > 0f)
         {
-            transform.position += Vector3.forward * speed * Time.deltaTime;
+            transform.position += movement.normalized * speed * Time.deltaTime;
+            transform.rotation = Quaternion.LookRotation(movement);
         }
     }
 }
