@@ -1,11 +1,13 @@
 using System.Collections;
 using UnityEngine;
+using UnityEngine.Events;
 
 [RequireComponent(typeof(Interactable))]
 public class SlidingDoor : MonoBehaviour
 {
     [SerializeField, Min(0.1f)] private float openHeight = 3f;
     [SerializeField, Min(0.01f)] private float openingDuration = 1f;
+    [SerializeField] private UnityEvent onOpened = new UnityEvent();
 
     private Vector3 closedPosition;
     private MeshCollider doorCollider;
@@ -57,5 +59,6 @@ public class SlidingDoor : MonoBehaviour
 
         transform.position = openPosition;
         if (doorCollider != null) doorCollider.enabled = false;
+        onOpened.Invoke();
     }
 }
