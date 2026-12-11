@@ -12,6 +12,21 @@ public class SlidingDoor : MonoBehaviour
     private SphereCollider interactionZone;
     private bool openingStarted;
 
+    private void OnEnable()
+    {
+        Interactable.OnInteracted += HandleInteraction;
+    }
+
+    private void OnDisable()
+    {
+        Interactable.OnInteracted -= HandleInteraction;
+    }
+
+    private void HandleInteraction(Interactable source)
+    {
+        if (source.gameObject == gameObject) Open();
+    }
+
     private void Awake()
     {
         closedPosition = transform.position;

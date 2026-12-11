@@ -10,6 +10,21 @@ public class PlatformGroup : MonoBehaviour
 
     private bool extensionStarted;
 
+    private void OnEnable()
+    {
+        Interactable.OnInteracted += HandleInteraction;
+    }
+
+    private void OnDisable()
+    {
+        Interactable.OnInteracted -= HandleInteraction;
+    }
+
+    private void HandleInteraction(Interactable source)
+    {
+        if (source.gameObject == gameObject) Extend();
+    }
+
     public void Extend()
     {
         if (extensionStarted) return;

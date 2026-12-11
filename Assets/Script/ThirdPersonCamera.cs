@@ -11,7 +11,7 @@ public class ThirdPersonCamera : MonoBehaviour
     private Vector2 mouseDelta;
     private bool dragStartedOnUI;
 
-    private void Start()
+    private void OnEnable()
     {
         if (target == null)
         {
@@ -21,6 +21,9 @@ public class ThirdPersonCamera : MonoBehaviour
         }
 
         previousTargetPosition = target.position;
+        mouseDelta = Vector2.zero;
+        // Chờ lần nhấn mới, tránh kéo camera bằng cú click nút Play.
+        dragStartedOnUI = true;
     }
 
     private void Update()

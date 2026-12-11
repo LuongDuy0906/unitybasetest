@@ -1,12 +1,13 @@
+using System;
 using UnityEngine;
-using UnityEngine.Events;
 
 public class Interactable : MonoBehaviour
 {
     [SerializeField] private GameObject interactionUI;
-    [SerializeField] private UnityEvent onInteract = new UnityEvent();
+    [SerializeField] private PlayerMovement player;
+    public static event Action<Interactable> OnInteracted;
 
-    private PlayerMovement nearbyPlayer;
+    public PlayerMovement Player => player;
 
     private void Awake()
     {
@@ -15,34 +16,28 @@ public class Interactable : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
-        if (!isActiveAndEnabled) return;
+        if (!isActiveAndEnabled || !other.CompareTag("Character")) return;
 
-        PlayerMovement player = other.GetComponentInParent<PlayerMovement>();
-        if (player == null) return;
-
-        nearbyPlayer = player;
         interactionUI.SetActive(true);
     }
 
     private void OnTriggerExit(Collider other)
     {
-        if (other.GetComponentInParent<PlayerMovement>() != nearbyPlayer) return;
-
-        nearbyPlayer = null;
+        if (!other.CompareTag("Character")) return;
         interactionUI.SetActive(false);
     }
 
     public void Interact()
     {
-        if (isActiveAndEnabled && nearbyPlayer != null && nearbyPlayer.TryPlayInteract())
+        if (isActiveAndEnabled && interactionUI.activeInHierarchy && player != null
+            && player.isActiveAndEnabled && player.CanInteract)
         {
-            onInteract.Invoke();
+            OnInteracted?.Invoke(this);
         }
     }
 
     private void OnDisable()
     {
-        nearbyPlayer = null;
         if (interactionUI != null) interactionUI.SetActive(false);
     }
 }

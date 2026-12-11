@@ -7,17 +7,25 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField, Min(0f)] private float speed = 4.5f;
     [SerializeField, Min(0f)] private float jumpImpulse = 6f;
 
-    private Rigidbody rb;
+    private const float MaxGroundedUpwardSpeed = 0.1f;
+    private const float MinGroundNormalY = 0.5f;
+    private const float MinPlanarDirectionSqrMagnitude = 0.0001f;
+
+    private Rigidbody playerRigidbody;
     private Animator animator;
     private Transform movementCamera;
     private readonly HashSet<Collider> groundColliders = new HashSet<Collider>();
-    private Vector3 movementInput;
+
+    private Vector3 movementDirection;
     private bool jumpRequested;
     private bool isInteracting;
     private bool isDead;
 
-    public bool CanInteract => animator != null && !isDead && !isInteracting
-        && groundColliders.Count > 0 && rb.velocity.y <= 0.1f;
+    private bool CanControl => !isDead && !isInteracting;
+    private bool IsGrounded => groundColliders.Count > 0
+        && playerRigidbody.velocity.y <= MaxGroundedUpwardSpeed;
+
+    public bool CanInteract => CanControl && animator != null && IsGrounded;
 
     private static readonly int SpeedParameter = Animator.StringToHash("Speed");
     private static readonly int GroundedParameter = Animator.StringToHash("Grounded");
@@ -27,96 +35,136 @@ public class PlayerMovement : MonoBehaviour
 
     private void Awake()
     {
-        rb = GetComponent<Rigidbody>();
-        if (Camera.main != null)
-        {
-            movementCamera = Camera.main.transform;
-        }
+        playerRigidbody = GetComponent<Rigidbody>();
+        // Chặn xoay do va chạm; hướng mặt được điều khiển bằng MoveRotation.
+        playerRigidbody.freezeRotation = true;
+
+        Camera mainCamera = Camera.main;
+        if (mainCamera != null) movementCamera = mainCamera.transform;
+
         animator = GetComponentInChildren<Animator>();
-        if (animator != null)
-        {
-            animator.applyRootMotion = false;
-        }
+        if (animator != null) animator.applyRootMotion = false;
+    }
+
+    private void OnEnable()
+    {
+        Interactable.OnInteracted += HandleInteraction;
+    }
+
+    private void OnDisable()
+    {
+        Interactable.OnInteracted -= HandleInteraction;
     }
 
     private void Update()
     {
-        if (isDead || isInteracting)
-        {
-            movementInput = Vector3.zero;
-            jumpRequested = false;
-            return;
-        }
-
-        if (Input.GetKeyDown(KeyCode.Space))
-        {
-            jumpRequested = true;
-        }
-
-        Vector3 movement = Vector3.zero;
-        if (Input.GetKey(KeyCode.W)) movement += Vector3.forward;
-        if (Input.GetKey(KeyCode.S)) movement += Vector3.back;
-        if (Input.GetKey(KeyCode.A)) movement += Vector3.left;
-        if (Input.GetKey(KeyCode.D)) movement += Vector3.right;
-
-        movementInput = GetCameraRelativeMovement(movement);
-    }
-
-    private Vector3 GetCameraRelativeMovement(Vector3 input)
-    {
-        if (movementCamera == null) return input.normalized;
-
-        Vector3 forward = Vector3.ProjectOnPlane(movementCamera.forward, Vector3.up);
-        Vector3 right = Vector3.ProjectOnPlane(movementCamera.right, Vector3.up);
-
-        // At a vertical viewing angle, use the other camera axis to keep moving.
-        if (forward.sqrMagnitude < 0.0001f) forward = Vector3.Cross(right, Vector3.up);
-        if (right.sqrMagnitude < 0.0001f) right = Vector3.Cross(Vector3.up, forward);
-
-        return (forward.normalized * input.z + right.normalized * input.x).normalized;
+        ReadInput();
     }
 
     private void FixedUpdate()
     {
-        if (isDead || isInteracting)
-        {
-            movementInput = Vector3.zero;
-            jumpRequested = false;
-        }
+        if (!CanControl) ClearInput();
 
-        Vector3 velocity = rb.velocity;
-        velocity.x = movementInput.x * speed;
-        velocity.z = movementInput.z * speed;
-        rb.velocity = velocity;
-
-        if (movementInput.sqrMagnitude > 0f)
-        {
-            rb.MoveRotation(Quaternion.LookRotation(movementInput));
-        }
-
-        if (jumpRequested && groundColliders.Count > 0 && rb.velocity.y <= 0.1f)
-        {
-            if (animator != null)
-            {
-                animator.SetTrigger(JumpParameter);
-            }
-            rb.AddForce(Vector3.up * jumpImpulse, ForceMode.Impulse);
-            groundColliders.Clear();
-        }
-
-        jumpRequested = false;
+        ApplyHorizontalMovement();
+        FaceMovementDirection();
+        HandleJumpRequest();
     }
 
     private void LateUpdate()
     {
-        if (animator == null) return;
-
-        Vector3 velocity = rb.velocity;
-        animator.SetFloat(SpeedParameter, new Vector2(velocity.x, velocity.z).magnitude);
-        animator.SetBool(GroundedParameter, groundColliders.Count > 0 && velocity.y <= 0.1f);
+        UpdateAnimator();
     }
 
-    // Called by a nearby door/button after its interaction has been accepted.
+    private void ReadInput()
+    {
+        if (!CanControl)
+        {
+            ClearInput();
+            return;
+        }
+
+        Vector2 input = Vector2.zero;
+        if (Input.GetKey(KeyCode.W)) input.y += 1f;
+        if (Input.GetKey(KeyCode.S)) input.y -= 1f;
+        if (Input.GetKey(KeyCode.A)) input.x -= 1f;
+        if (Input.GetKey(KeyCode.D)) input.x += 1f;
+
+        movementDirection = GetCameraRelativeDirection(input);
+        if (Input.GetKeyDown(KeyCode.Space)) jumpRequested = true;
+    }
+
+    private Vector3 GetCameraRelativeDirection(Vector2 input)
+    {
+        if (movementCamera == null)
+        {
+            return new Vector3(input.x, 0f, input.y).normalized;
+        }
+
+        Vector3 forward = Vector3.ProjectOnPlane(movementCamera.forward, Vector3.up);
+        Vector3 right = Vector3.ProjectOnPlane(movementCamera.right, Vector3.up);
+
+        // Dùng trục còn lại khi camera nhìn gần thẳng đứng.
+        if (forward.sqrMagnitude < MinPlanarDirectionSqrMagnitude)
+        {
+            forward = Vector3.Cross(right, Vector3.up);
+        }
+        if (right.sqrMagnitude < MinPlanarDirectionSqrMagnitude)
+        {
+            right = Vector3.Cross(Vector3.up, forward);
+        }
+
+        return (forward.normalized * input.y + right.normalized * input.x).normalized;
+    }
+
+    private void ApplyHorizontalMovement()
+    {
+        // Chỉ đặt X/Z; giữ vận tốc Y cho trọng lực và nhảy.
+        Vector3 velocity = playerRigidbody.velocity;
+        velocity.x = movementDirection.x * speed;
+        velocity.z = movementDirection.z * speed;
+        playerRigidbody.velocity = velocity;
+    }
+
+    private void FaceMovementDirection()
+    {
+        if (movementDirection.sqrMagnitude == 0f) return;
+
+        Quaternion facing = Quaternion.LookRotation(movementDirection);
+        playerRigidbody.MoveRotation(facing);
+    }
+
+    private void HandleJumpRequest()
+    {
+        if (!jumpRequested) return;
+        jumpRequested = false;
+        if (!CanControl || !IsGrounded) return;
+
+        if (animator != null) animator.SetTrigger(JumpParameter);
+        playerRigidbody.AddForce(Vector3.up * jumpImpulse, ForceMode.Impulse);
+        groundColliders.Clear();
+    }
+
+    private void ClearInput()
+    {
+        movementDirection = Vector3.zero;
+        jumpRequested = false;
+    }
+
+    private void UpdateAnimator()
+    {
+        if (animator == null) return;
+
+        Vector3 velocity = playerRigidbody.velocity;
+        float horizontalSpeed = new Vector2(velocity.x, velocity.z).magnitude;
+        animator.SetFloat(SpeedParameter, horizontalSpeed);
+        animator.SetBool(GroundedParameter, IsGrounded);
+    }
+
+    private void HandleInteraction(Interactable source)
+    {
+        if (source.Player == this) PlayInteract();
+    }
+
     public void PlayInteract()
     {
         TryPlayInteract();
@@ -127,43 +175,44 @@ public class PlayerMovement : MonoBehaviour
         if (!CanInteract) return false;
 
         isInteracting = true;
-        movementInput = Vector3.zero;
-        jumpRequested = false;
+        ClearInput();
         animator.SetTrigger(InteractParameter);
         return true;
     }
 
-    // Called by the Interact state's exit behaviour.
+    // Được gọi khi Animator rời state Interact.
     public void FinishInteraction()
     {
         isInteracting = false;
     }
 
-    // Called by traps or the fall/death system.
     public void Die()
     {
         if (isDead) return;
 
         isDead = true;
         isInteracting = false;
-        movementInput = Vector3.zero;
-        jumpRequested = false;
-        if (animator != null)
-        {
-            animator.ResetTrigger(JumpParameter);
-            animator.ResetTrigger(InteractParameter);
-            animator.SetBool(DeadParameter, true);
-        }
+        ClearInput();
+        if (animator == null) return;
+
+        animator.ResetTrigger(JumpParameter);
+        animator.ResetTrigger(InteractParameter);
+        animator.SetBool(DeadParameter, true);
+    }
+
+    private void OnTriggerEnter(Collider other)
+    {
+        if (other.CompareTag("DeathZone")) Die();
     }
 
     private void OnCollisionEnter(Collision collision)
     {
-        CheckGroundContact(collision);
+        UpdateGroundContact(collision);
     }
 
     private void OnCollisionStay(Collision collision)
     {
-        CheckGroundContact(collision);
+        UpdateGroundContact(collision);
     }
 
     private void OnCollisionExit(Collision collision)
@@ -171,17 +220,19 @@ public class PlayerMovement : MonoBehaviour
         groundColliders.Remove(collision.collider);
     }
 
-    private void CheckGroundContact(Collision collision)
+    private void UpdateGroundContact(Collision collision)
     {
+        bool touchingGround = false;
         for (int i = 0; i < collision.contactCount; i++)
         {
-            if (Vector3.Dot(collision.GetContact(i).normal, Vector3.up) >= 0.5f)
+            if (collision.GetContact(i).normal.y >= MinGroundNormalY)
             {
-                groundColliders.Add(collision.collider);
-                return;
+                touchingGround = true;
+                break;
             }
         }
 
-        groundColliders.Remove(collision.collider);
+        if (touchingGround) groundColliders.Add(collision.collider);
+        else groundColliders.Remove(collision.collider);
     }
 }
