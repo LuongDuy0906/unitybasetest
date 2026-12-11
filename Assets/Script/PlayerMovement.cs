@@ -9,11 +9,15 @@ public class PlayerMovement : MonoBehaviour
 
     private Rigidbody rb;
     private Animator animator;
+    private Transform movementCamera;
     private readonly HashSet<Collider> groundColliders = new HashSet<Collider>();
     private Vector3 movementInput;
     private bool jumpRequested;
     private bool isInteracting;
     private bool isDead;
+
+    public bool CanInteract => animator != null && !isDead && !isInteracting
+        && groundColliders.Count > 0 && rb.velocity.y <= 0.1f;
 
     private static readonly int SpeedParameter = Animator.StringToHash("Speed");
     private static readonly int GroundedParameter = Animator.StringToHash("Grounded");
@@ -24,6 +28,10 @@ public class PlayerMovement : MonoBehaviour
     private void Awake()
     {
         rb = GetComponent<Rigidbody>();
+        if (Camera.main != null)
+        {
+            movementCamera = Camera.main.transform;
+        }
         animator = GetComponentInChildren<Animator>();
         if (animator != null)
         {
@@ -51,7 +59,21 @@ public class PlayerMovement : MonoBehaviour
         if (Input.GetKey(KeyCode.A)) movement += Vector3.left;
         if (Input.GetKey(KeyCode.D)) movement += Vector3.right;
 
-        movementInput = movement.normalized;
+        movementInput = GetCameraRelativeMovement(movement);
+    }
+
+    private Vector3 GetCameraRelativeMovement(Vector3 input)
+    {
+        if (movementCamera == null) return input.normalized;
+
+        Vector3 forward = Vector3.ProjectOnPlane(movementCamera.forward, Vector3.up);
+        Vector3 right = Vector3.ProjectOnPlane(movementCamera.right, Vector3.up);
+
+        // At a vertical viewing angle, use the other camera axis to keep moving.
+        if (forward.sqrMagnitude < 0.0001f) forward = Vector3.Cross(right, Vector3.up);
+        if (right.sqrMagnitude < 0.0001f) right = Vector3.Cross(Vector3.up, forward);
+
+        return (forward.normalized * input.z + right.normalized * input.x).normalized;
     }
 
     private void FixedUpdate()
@@ -97,12 +119,18 @@ public class PlayerMovement : MonoBehaviour
     // Called by a nearby door/button after its interaction has been accepted.
     public void PlayInteract()
     {
-        if (animator == null || isDead || isInteracting || groundColliders.Count == 0) return;
+        TryPlayInteract();
+    }
+
+    public bool TryPlayInteract()
+    {
+        if (!CanInteract) return false;
 
         isInteracting = true;
         movementInput = Vector3.zero;
         jumpRequested = false;
         animator.SetTrigger(InteractParameter);
+        return true;
     }
 
     // Called by the Interact state's exit behaviour.
